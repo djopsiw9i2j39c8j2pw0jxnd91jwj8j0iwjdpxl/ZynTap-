@@ -34,7 +34,7 @@ class PointRunner(
 
     fun touch(button: MainButton, down: Boolean): Boolean {
         
-        if (button.assistEnabled) return false
+        if (button.assistActive || button.linkEnabled) return false
         val action = if (down) touches.down(button.id, button.mode) else touches.up(button.id)
         return when (action) {
             MainTouchGate.Action.ONCE -> start(button, false)

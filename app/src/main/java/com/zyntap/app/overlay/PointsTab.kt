@@ -51,7 +51,7 @@ class PointsTab(
 
     private var lastInput: EditText? = null
     private var visible = false
-    private fun selected() = selectedId?.let(repo::find)
+    private fun selected() = selectedId?.let(repo::find)?.takeIf { !it.linkEnabled }
     private fun round(color: Int, stroke: Int = 0xFF24344E.toInt()) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(12).toFloat(); setStroke(dp(1), stroke)
     }
@@ -291,10 +291,12 @@ class PointsTab(
         xField.setText(""); yField.setText(""); delayField.setText("")
         multiXField.setText(""); multiYField.setText("")
         loading = false
-        val button = selected()
+        val button = selectedId?.let(repo::find)
         mainField.text = button?.let { "${it.code}  ·  ${it.name}     ▾" } ?: "Chưa có main · Tạo ở tab 1"
-        listOf(editor, xField, yField, delayField, multiXField, multiYField).forEach { it.isEnabled = button != null }
-        if (button == null) showStatus("Mỗi main có kịch bản riêng", false) else validate()
+        val linked = button?.linkEnabled == true
+        listOf(editor, xField, yField, delayField, multiXField, multiYField).forEach { it.isEnabled = button != null && !linked }
+        if (linked) showStatus("Nút kết nối chỉ ẩn/hiện nút khác nên không đặt điểm nhấn", false)
+        else if (button == null) showStatus("Mỗi main có kịch bản riêng", false) else validate()
     }
 
     fun enter() {

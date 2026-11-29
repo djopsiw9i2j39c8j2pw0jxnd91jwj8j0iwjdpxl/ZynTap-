@@ -32,6 +32,9 @@ class MainButton(
      
     var delayEnabled: Boolean = false,
     var delayMs: Int = DEFAULT_DELAY_MS,
+
+    var linkEnabled: Boolean = false,
+    var linkTargetId: Int = 0,
 ) {
     fun scriptFor(width: Int, height: Int, rotation: Int): PointScript {
         val w = pointWidth.takeIf { it > 0 } ?: width
@@ -47,7 +50,12 @@ class MainButton(
 
     val code: String get() = "main$id"
 
-    val delayActive: Boolean get() = delayEnabled && !assistEnabled && mode != MODE_HOLD
+    val delayActive: Boolean get() = delayEnabled && !assistActive && mode != MODE_HOLD
+
+    // Nút kết nối: bấm để ẩn/hiện nút đích. Không vuốt, không có điểm nhấn.
+    val linkActive: Boolean get() = linkEnabled && linkTargetId > 0
+
+    val assistActive: Boolean get() = assistEnabled && !linkEnabled
 
     companion object {
         const val MODE_TAP = 0      
@@ -127,6 +135,7 @@ class MainButtonRepo(context: Context) {
 
     fun remove(id: Int) {
         buttons.removeAll { it.id == id }
+        buttons.filter { it.linkTargetId == id }.forEach { it.linkTargetId = 0 }
         save()
     }
 
@@ -167,7 +176,9 @@ class MainButtonRepo(context: Context) {
                     .put("assistDelay", b.assistDelay)
                     .put("boostGain", b.boostGain)
                     .put("delayEnabled", b.delayEnabled)
-                    .put("delayMs", b.delayMs),
+                    .put("delayMs", b.delayMs)
+                    .put("linkEnabled", b.linkEnabled)
+                    .put("linkTargetId", b.linkTargetId),
             )
         }
         return arr
@@ -221,6 +232,8 @@ class MainButtonRepo(context: Context) {
                         delayEnabled = o.optBoolean("delayEnabled", false),
                         delayMs = o.optInt("delayMs", MainButton.DEFAULT_DELAY_MS)
                             .coerceIn(MainButton.MIN_DELAY_MS, MainButton.MAX_DELAY_MS),
+                        linkEnabled = o.optBoolean("linkEnabled", false),
+                        linkTargetId = o.optInt("linkTargetId", 0).coerceAtLeast(0),
                         x = o.optDouble("x", 0.8).toFloat().coerceIn(0f, 1f),
                         y = o.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f),
                     ),

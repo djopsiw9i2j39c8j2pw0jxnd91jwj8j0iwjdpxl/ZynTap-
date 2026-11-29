@@ -156,7 +156,10 @@ class MainButtonsTab(
     }
 
     private fun subtitle(b: MainButton) =
-        "${b.code}  •  ${if (b.assistEnabled) MainButton.ASSIST_LABELS[b.assistMode] else MainButton.modeLabel(b.mode)}" +
+        "${b.code}  •  ${
+            if (b.linkEnabled) "Kết nối" + (repo.find(b.linkTargetId)?.let { " → ${it.code}" } ?: "")
+            else if (b.assistEnabled) MainButton.ASSIST_LABELS[b.assistMode] else MainButton.modeLabel(b.mode)
+        }" +
             (if (b.delayActive) "  •  Delay ${MainButton.delaySecondsText(b.delayMs)}s" else "") +
             "  •  ${b.sizeDp}dp  •  ${b.alphaPct}%"
 
@@ -424,10 +427,55 @@ class MainButtonsTab(
         }
         form.addView(nameRow, LinearLayout.LayoutParams(match, dp(46)))
 
+        val linkBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val assistSection = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        fun syncLinkVisibility() {
+            linkBox.visibility = if (b.linkEnabled) View.VISIBLE else View.GONE
+            assistSection.visibility = if (b.linkEnabled) View.GONE else View.VISIBLE
+        }
+        form.addView(switchRow("Kết nối nút",
+            "Ấn nút này để ẩn / hiện một nút khác. Bật thì không dùng trợ vuốt và không đặt điểm nhấn.", b.linkEnabled) { on ->
+            b.linkEnabled = on
+            syncLinkVisibility()
+            onLive(); onCommit()
+        })
+        linkBox.addView(fieldLabel("Nút được kết nối"))
+        val linkField = TextView(ctx).apply {
+            scaledTextSize(14.5f)
+            setTextColor(0xFFE8EEFA.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(14), 0, dp(12), 0)
+            background = ripple(round(0xFF142036.toInt(), 12, 0xFF1E2B44.toInt()), 12)
+            isClickable = true
+        }
+        fun refreshLinkText() {
+            val t = repo.find(b.linkTargetId)?.takeIf { it.id != b.id }
+            linkField.text = (t?.let { "${it.code}  ·  ${it.name}" } ?: "Chọn nút để kết nối") + "     ▾"
+        }
+        refreshLinkText()
+        linkField.setOnClickListener {
+            val list = repo.buttons.filter { it.id != b.id }
+            if (list.isEmpty()) {
+                linkField.text = "Chưa có nút khác để kết nối"
+                return@setOnClickListener
+            }
+            host.dropdown.show(linkField, list.map { "${it.code}  ·  ${it.name}" },
+                list.indexOfFirst { it.id == b.linkTargetId }) { i ->
+                b.linkTargetId = list[i].id
+                refreshLinkText()
+                onLive(); onCommit()
+            }
+        }
+        linkBox.addView(linkField, LinearLayout.LayoutParams(match, dp(46)))
+        form.addView(linkBox, LinearLayout.LayoutParams(match, wrap))
+        syncLinkVisibility()
+
         val delayBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val delayTimeBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         fun syncDelayVisibility() {
-            delayBox.visibility = if (b.mode != MainButton.MODE_HOLD && !b.assistEnabled) View.VISIBLE else View.GONE
+            delayBox.visibility = if (b.mode != MainButton.MODE_HOLD && !b.assistActive) View.VISIBLE else View.GONE
             delayTimeBox.visibility = if (b.delayEnabled) View.VISIBLE else View.GONE
         }
 
@@ -493,7 +541,7 @@ class MainButtonsTab(
             pullBox.visibility = if (b.assistMode != MainButton.ASSIST_BOOST) View.VISIBLE else View.GONE
             boostBox.visibility = if (b.assistMode == MainButton.ASSIST_BOOST) View.VISIBLE else View.GONE
         }
-        form.addView(switchRow("Bật trợ vuốt tâm",
+        assistSection.addView(switchRow("Bật trợ vuốt tâm",
             "Vuốt từ TRONG nút ra: kéo/ghìm/buff hướng vuốt của bạn.", b.assistEnabled) { on ->
             b.assistEnabled = on
             syncAssistVisibility()
@@ -519,7 +567,8 @@ class MainButtonsTab(
             onValue = { b.boostGain = it; onLive() }, onStop = onCommit))
         assistBox.addView(pullBox, LinearLayout.LayoutParams(match, ViewGroup.LayoutParams.WRAP_CONTENT))
         assistBox.addView(boostBox, LinearLayout.LayoutParams(match, ViewGroup.LayoutParams.WRAP_CONTENT))
-        form.addView(assistBox, LinearLayout.LayoutParams(match, ViewGroup.LayoutParams.WRAP_CONTENT))
+        assistSection.addView(assistBox, LinearLayout.LayoutParams(match, ViewGroup.LayoutParams.WRAP_CONTENT))
+        form.addView(assistSection, LinearLayout.LayoutParams(match, wrap))
         syncAssistVisibility()
 
         form.addView(slider("Độ mờ", MainButton.MIN_ALPHA, MainButton.MAX_ALPHA, b.alphaPct, "%",

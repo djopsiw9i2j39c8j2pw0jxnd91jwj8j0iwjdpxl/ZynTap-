@@ -170,6 +170,7 @@ class OverlayService : Service() {
             if (!stopping && !closing && !pointPicker.isShowing && !editLock && !inputActive) pointRunner.touch(button, down)
             else { pointRunner.cancelTouch(button.id); false }
         }
+        circles.canToggleLink = { !stopping && !closing && !pointPicker.isShowing && !editLock && !inputActive }
         circles.onCancel = { id -> pointRunner.cancelTouch(id) }
         geometryKey = displayGeometryKey()
         displayManager.registerDisplayListener(displayListener, handler)

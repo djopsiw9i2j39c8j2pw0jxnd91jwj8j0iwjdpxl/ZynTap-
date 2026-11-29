@@ -342,6 +342,12 @@ class MainButtonOverlay(
 
     var canFire: (() -> Boolean)? = null
 
+    var canToggleLink: (() -> Boolean)? = null
+
+    // Nút kết nối: id nút đích đang bị ẩn, và nút nào đã ẩn nó.
+    private val hiddenTargets = HashSet<Int>()
+    private val linkApplied = HashMap<Int, Int>()
+
     private class Entry(val view: MainButtonView, val params: WindowManager.LayoutParams, var addedAt: Long)
 
     private var closed = false
@@ -369,6 +375,10 @@ class MainButtonOverlay(
     private fun fireDown(b: MainButton): Boolean {
         if (isBlocked(b)) { blockedDown.add(b.id); return false }
         blockedDown.remove(b.id)
+        if (b.linkActive) {
+            if (b.mode != MainButton.MODE_RELEASE) triggerLink(b)
+            return true
+        }
         onAction?.invoke(b, true)
         if (b.delayActive && b.mode == MainButton.MODE_TAP) startCooldown(b)
         return true
@@ -376,8 +386,53 @@ class MainButtonOverlay(
 
     private fun fireUp(b: MainButton) {
         if (blockedDown.remove(b.id)) return
+        if (b.linkActive) {
+            if (b.mode == MainButton.MODE_RELEASE) triggerLink(b)
+            return
+        }
         onAction?.invoke(b, false)
         if (b.delayActive && b.mode == MainButton.MODE_RELEASE) startCooldown(b)
+    }
+
+    private fun triggerLink(b: MainButton) {
+        if (canToggleLink?.invoke() == false) return
+        val target = repo.find(b.linkTargetId) ?: return
+        if (target.id == b.id) return
+        if (hiddenTargets.contains(target.id)) showTarget(target.id) else hideTarget(b.id, target.id)
+        if (b.delayActive) startCooldown(b)
+    }
+
+    private fun hideTarget(linkId: Int, targetId: Int) {
+        hiddenTargets.add(targetId)
+        linkApplied[linkId] = targetId
+        // Nút đích đang được chỉnh sửa thì không ẩn
+        if (editingId == targetId) { hiddenTargets.remove(targetId); linkApplied.remove(linkId); return }
+        removeView(targetId)
+        refreshWatcher()
+        pushSwallowZones()
+    }
+
+    private fun showTarget(targetId: Int) {
+        if (!hiddenTargets.remove(targetId)) return
+        linkApplied.entries.removeAll { it.value == targetId }
+        val b = repo.find(targetId) ?: return
+        if (closed || entries.containsKey(targetId)) return
+        addView(b)
+        refreshWatcher()
+        pushSwallowZones()
+        entries[targetId]?.view?.let { v ->
+            v.alpha = 0f; v.scaleX = 0.6f; v.scaleY = 0.6f
+            v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(UiAnim.ms(200L)).start()
+        }
+    }
+
+    // Link bị tắt / đổi đích / xoá -> trả nút đích đang ẩn về lại
+    private fun reconcileLink(b: MainButton) {
+        val applied = linkApplied[b.id] ?: return
+        if (!b.linkActive || b.linkTargetId != applied) {
+            linkApplied.remove(b.id)
+            if (!linkApplied.containsValue(applied)) showTarget(applied)
+        }
     }
 
     private fun notifyCancel(id: Int) {
@@ -411,11 +466,11 @@ class MainButtonOverlay(
             if (repo.find(id) == null) removeView(id)
             else if (now - e.addedAt > ATTACH_GRACE_MS && !e.view.isAttachedToWindow && !wm.isAwaitingRecovery(e.view)) removeView(id)
         }
-        repo.buttons.forEach { if (!entries.containsKey(it.id)) addView(it) }
+        repo.buttons.forEach { if (!entries.containsKey(it.id) && !hiddenTargets.contains(it.id)) addView(it) }
         refreshWatcher()
     }
 
-    private fun isPassThrough(b: MainButton) = (b.passThrough || b.assistEnabled || overlapsTapPoint(b)) && editingId != b.id
+    private fun isPassThrough(b: MainButton) = (b.passThrough || b.assistActive || (!b.linkEnabled && overlapsTapPoint(b))) && editingId != b.id
 
     val interacting: Boolean get() = watched.isNotEmpty() || entries.values.any { it.view.isAttachedToWindow && it.view.pressedVisual }
 
@@ -428,11 +483,11 @@ class MainButtonOverlay(
 
     private fun allTapPoints(): List<Pair<Int, Int>> {
         val s = screenBounds()
-        val key = rotation().toString() + repo.buttons.joinToString("\u0001") { "${it.pointWidth}:${it.pointHeight}:${it.pointRotation}:${it.pointScript}" }
+        val key = rotation().toString() + repo.buttons.joinToString("\u0001") { "${it.linkEnabled}:${it.pointWidth}:${it.pointHeight}:${it.pointRotation}:${it.pointScript}" }
         if (key == pointsKey && s == pointsScreen) return pointsCache
         pointsKey = key
         pointsScreen = Rect(s)
-        pointsCache = repo.buttons.filter { it.pointScript.isNotBlank() }.flatMap { b ->
+        pointsCache = repo.buttons.filter { !it.linkEnabled && it.pointScript.isNotBlank() }.flatMap { b ->
             b.scriptFor(s.width(), s.height(), rotation()).allPoints
         }
         return pointsCache
@@ -463,7 +518,7 @@ class MainButtonOverlay(
     private fun pushSwallowZones() {
         val zones = entries.mapNotNull { (id, e) ->
             val b = repo.find(id) ?: return@mapNotNull null
-            if (b.passThrough || b.assistEnabled || !isPassThrough(b)) return@mapNotNull null
+            if (b.passThrough || b.assistActive || !isPassThrough(b)) return@mapNotNull null
             Triple(e.params.x + e.params.width / 2, e.params.y + e.params.height / 2, dp(b.sizeDp) / 2)
         }
         watcher.setSwallowZones(zones)
@@ -473,7 +528,7 @@ class MainButtonOverlay(
     private fun pushAssistZones() {
         val zones: List<List<Int>> = if (menuOpen) emptyList() else entries.mapNotNull { (id, e) ->
             val b = repo.find(id) ?: return@mapNotNull null
-            if (!b.assistEnabled || editingId == id) return@mapNotNull null
+            if (!b.assistActive || editingId == id) return@mapNotNull null
             listOf(
                 e.params.x + e.params.width / 2,
                 e.params.y + e.params.height / 2,
@@ -595,6 +650,10 @@ class MainButtonOverlay(
     }
 
     fun onRemoved(id: Int) {
+        // nút kết nối bị xoá -> hiện lại nút đích; nút đích bị xoá -> bỏ trạng thái ẩn
+        linkApplied.remove(id)?.let { t -> if (!linkApplied.containsValue(t)) showTarget(t) }
+        hiddenTargets.remove(id)
+        linkApplied.entries.removeAll { it.value == id }
         cooldownEnd.remove(id)
         notifyCancel(id)
         watched.entries.removeAll { it.value == id }
@@ -607,6 +666,7 @@ class MainButtonOverlay(
     }
 
     fun onChanged(b: MainButton) {
+        reconcileLink(b)
         clearCooldown(b.id)
         notifyCancel(b.id)
         watched.entries.removeAll { it.value == b.id }
@@ -637,7 +697,11 @@ class MainButtonOverlay(
 
     fun setEditing(id: Int?) {
         if (editingId == id) return
-        if (id != null) { clearCooldown(id); notifyCancel(id) }
+        if (id != null) {
+            clearCooldown(id); notifyCancel(id)
+            // đang chỉnh nút nào thì phải hiện nút đó để kéo vị trí
+            if (hiddenTargets.contains(id)) showTarget(id)
+        }
         editingId = id
         entries.forEach { (k, e) ->
             e.view.editing = k == id
@@ -699,6 +763,7 @@ class MainButtonOverlay(
         onCancel = null
         onDrag = null
         canFire = null
+        canToggleLink = null
     }
 
     private fun attachTouch(id: Int, v: MainButtonView, p: WindowManager.LayoutParams) {
